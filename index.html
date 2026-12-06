@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ouhmitalie</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#FFF4DC">
+<meta name="color-scheme" content="only light">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Ouhmitalie">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/icon-180.png">
+<style id="lockcss">
+html, body { margin: 0; background: #FFF4DC; color: #1F1A17; font: 17px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+#lock { max-width: 360px; margin: 0 auto; padding: 18vh 20px 40px; text-align: center; }
+#lock img { width: 76px; height: 76px; border-radius: 18px; }
+#lock h1 { font-size: 26px; margin: 14px 0 6px; }
+#lock p { margin: 0 0 18px; color: #6B5E55; }
+#lock input { box-sizing: border-box; width: 100%; font-size: 18px; padding: 14px; border: 3px solid #1F1A17; border-radius: 14px; background: #fff; }
+#lock button { box-sizing: border-box; width: 100%; margin-top: 12px; font-size: 18px; font-weight: 800; padding: 14px; border: 3px solid #1F1A17; border-radius: 14px; background: #FFC93C; color: #1F1A17; }
+#lock button:disabled { opacity: .6; }
+#msg { min-height: 1.5em; margin-top: 12px; color: #C8361F; font-weight: 700; }
+</style>
+</head>
+<body>
+<form id="lock" autocomplete="on">
+  <img src="assets/icon-180.png" alt="">
+  <h1>Ouhmitalie</h1>
+  <p>Entre le mot de passe pour jouer.</p>
+  <input id="pw" type="password" name="password" autocomplete="current-password" placeholder="Mot de passe" required>
+  <button id="go" type="submit">Entrer</button>
+  <div id="msg"></div>
+</form>
+<noscript>Ouhmitalie a besoin de JavaScript pour fonctionner.</noscript>
+<script src="data.js"></script>
+<script>
+(function () {
+  'use strict';
+  var KEY = 'ouh.lock.p', L = window.OUH_LOCKED, $ = function (id) { return document.getElementById(id); };
+  var subtle = window.crypto && window.crypto.subtle;
+  function say(t) { $('msg').textContent = t; }
+  function bytes(b64) { var s = atob(b64), a = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; }
+  function utf8(buf) {
+    if (window.TextDecoder) return new TextDecoder('utf-8').decode(buf);
+    var a = new Uint8Array(buf), s = '', CH = 8192;
+    for (var i = 0; i < a.length; i += CH) s += String.fromCharCode.apply(null, a.subarray(i, i + CH));
+    return decodeURIComponent(escape(s));
+  }
+  function open(pw) {
+    var u = unescape(encodeURIComponent(pw)), enc = new Uint8Array(u.length); // mot de passe en UTF-8
+    for (var n = 0; n < u.length; n++) enc[n] = u.charCodeAt(n);
+    return subtle.importKey('raw', enc, { name: 'PBKDF2' }, false, ['deriveKey']).then(function (base) {
+      return subtle.deriveKey({ name: 'PBKDF2', salt: bytes(L.salt), iterations: L.iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    }).then(function (key) {
+      return subtle.decrypt({ name: 'AES-GCM', iv: bytes(L.iv) }, key, bytes(L.data));
+    }).then(function (buf) { return JSON.parse(utf8(buf)); });
+  }
+  function start(p) {
+    $('lock').parentNode.removeChild($('lock'));
+    $('lockcss').parentNode.removeChild($('lockcss'));
+    var st = document.createElement('style'); st.textContent = p.css; document.head.appendChild(st);
+    ['app', 'sheet', 'toasts', 'fx'].forEach(function (id) { var d = document.createElement('div'); d.id = id; document.body.appendChild(d); });
+    p.js.forEach(function (code) { var s = document.createElement('script'); s.text = code; document.body.appendChild(s); });
+  }
+  function tryPw(pw, remembered) {
+    $('go').disabled = true; say(remembered ? 'Ouverture…' : 'Vérification…');
+    return open(pw).then(function (p) {
+      try { localStorage.setItem(KEY, pw); } catch (e) { }
+      start(p);
+    }, function () {
+      $('go').disabled = false;
+      if (remembered) { try { localStorage.removeItem(KEY); } catch (e) { } say(''); }
+      else { say('Mot de passe incorrect.'); $('pw').select(); }
+    });
+  }
+  if (!L) { say('Fichier du jeu introuvable : recharge la page.'); return; }
+  if (!subtle) { say('Ce navigateur ne sait pas ouvrir le jeu (il faut Safari sur iOS 11 ou plus récent, en https).'); $('go').disabled = true; return; }
+  $('lock').addEventListener('submit', function (e) { e.preventDefault(); var pw = $('pw').value; if (pw) tryPw(pw, false); });
+  var saved = null; try { saved = localStorage.getItem(KEY); } catch (e) { }
+  if (saved) tryPw(saved, true);
+})();
+</script>
+</body>
+</html>
