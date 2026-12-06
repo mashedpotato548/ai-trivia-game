@@ -23,16 +23,18 @@ html, body { margin: 0; background: #FFF4DC; color: #1F1A17; font: 17px/1.45 -ap
 #lock button { box-sizing: border-box; width: 100%; margin-top: 12px; font-size: 18px; font-weight: 800; padding: 14px; border: 3px solid #1F1A17; border-radius: 14px; background: #FFC93C; color: #1F1A17; }
 #lock button:disabled { opacity: .6; }
 #msg { min-height: 1.5em; margin-top: 12px; color: #C8361F; font-weight: 700; }
+#diag { margin-top: 6px; color: #8A7D73; font-size: 13px; }
 </style>
 </head>
 <body>
 <form id="lock" autocomplete="on">
   <img src="assets/icon-180.png" alt="">
   <h1>Ouhmitalie</h1>
-  <p>Entre le mot de passe pour jouer.</p>
-  <input id="pw" type="password" name="password" autocomplete="current-password" placeholder="Mot de passe" required>
+  <p>Entre le mot de passe pour jouer.<br><small>Majuscules, espaces et tirets n'ont pas d'importance.</small></p>
+  <input id="pw" type="password" autocapitalize="none" autocorrect="off" spellcheck="false" name="password" autocomplete="current-password" placeholder="Mot de passe" required>
   <button id="go" type="submit">Entrer</button>
   <div id="msg"></div>
+  <div id="diag"></div>
 </form>
 <noscript>Ouhmitalie a besoin de JavaScript pour fonctionner.</noscript>
 <script src="data.js"></script>
@@ -41,7 +43,11 @@ html, body { margin: 0; background: #FFF4DC; color: #1F1A17; font: 17px/1.45 -ap
   'use strict';
   var KEY = 'ouh.lock.p', L = window.OUH_LOCKED, $ = function (id) { return document.getElementById(id); };
   var subtle = window.crypto && window.crypto.subtle;
-  function say(t) { $('msg').textContent = t; }
+  function say(t, d) { $('msg').textContent = t; $('diag').textContent = d || ''; }
+  // mot de passe « normalisé » : minuscules, sans accents, sans espaces ni tirets (le même calcul que tools/build-locked.js)
+  function norm(pw) { pw = String(pw).toLowerCase(); if (pw.normalize) pw = pw.normalize('NFD'); return pw.replace(/[^a-z0-9]/g, ''); }
+  function ios() { var m = navigator.userAgent.match(/OS (\d+)_(\d+)/); return m ? 'iOS ' + m[1] + '.' + m[2] : navigator.userAgent.slice(0, 60); }
+  var stage = '';
   function bytes(b64) { var s = atob(b64), a = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; }
   function utf8(buf) {
     if (window.TextDecoder) return new TextDecoder('utf-8').decode(buf);
@@ -52,11 +58,14 @@ html, body { margin: 0; background: #FFF4DC; color: #1F1A17; font: 17px/1.45 -ap
   function open(pw) {
     var u = unescape(encodeURIComponent(pw)), enc = new Uint8Array(u.length); // mot de passe en UTF-8
     for (var n = 0; n < u.length; n++) enc[n] = u.charCodeAt(n);
+    stage = 'clé';
     return subtle.importKey('raw', enc, { name: 'PBKDF2' }, false, ['deriveKey']).then(function (base) {
+      stage = 'dérivation';
       return subtle.deriveKey({ name: 'PBKDF2', salt: bytes(L.salt), iterations: L.iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
     }).then(function (key) {
+      stage = 'déchiffrement';
       return subtle.decrypt({ name: 'AES-GCM', iv: bytes(L.iv) }, key, bytes(L.data));
-    }).then(function (buf) { return JSON.parse(utf8(buf)); });
+    }).then(function (buf) { stage = 'lecture'; return JSON.parse(utf8(buf)); });
   }
   function start(p) {
     $('lock').parentNode.removeChild($('lock'));
@@ -67,13 +76,17 @@ html, body { margin: 0; background: #FFF4DC; color: #1F1A17; font: 17px/1.45 -ap
   }
   function tryPw(pw, remembered) {
     $('go').disabled = true; say(remembered ? 'Ouverture…' : 'Vérification…');
+    pw = norm(pw);
     return open(pw).then(function (p) {
       try { localStorage.setItem(KEY, pw); } catch (e) { }
-      start(p);
-    }, function () {
+      try { start(p); } catch (e) { say('Le jeu n\'a pas pu démarrer.', 'démarrage · ' + (e && (e.name + ' ' + e.message)) + ' · ' + ios()); }
+    }, function (e) {
       $('go').disabled = false;
-      if (remembered) { try { localStorage.removeItem(KEY); } catch (e) { } say(''); }
-      else { say('Mot de passe incorrect.'); $('pw').select(); }
+      if (remembered) { try { localStorage.removeItem(KEY); } catch (x) { } say(''); return; }
+      var name = (e && e.name) || String(e), d = stage + ' · ' + name + ' · ' + ios();
+      if (stage === 'déchiffrement' && (!e || name === 'OperationError')) say('Mot de passe incorrect.', d);
+      else say('Ton navigateur n\'a pas pu ouvrir le jeu. Envoie-moi la ligne grise ci-dessous.', d);
+      $('pw').select();
     });
   }
   if (!L) { say('Fichier du jeu introuvable : recharge la page.'); return; }
